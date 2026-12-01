@@ -283,10 +283,19 @@ class ApiClient
      * @param string|null $fromName sender's display name (e.g. the
      *   organisation); null for Accounts' default. The address is always
      *   Accounts' own.
+     * @param array[] $attachments files to send with the mail. Each item is
+     *   ['filename' => string, 'contentType' => string, 'content' => string]
+     *   with the RAW file content; this method does the base64 step.
+     *   Accounts (from the release that follows 2026-11-30) allows at most
+     *   3 attachments and 256 KB together, and only text/calendar with a
+     *   filename that ends in .ics. It answers 400 for anything else and
+     *   sends no mail, so Guzzle throws a ClientException: the caller
+     *   decides whether to send the mail again without the file. A request
+     *   without attachments is the same form post as before.
      * @return mixed
      * @throws \LogicException when no user (or no catlab_id) is set
      */
-    public function sendEmail($subject, $body, $target = null, $fromName = null)
+    public function sendEmail($subject, $body, $target = null, $fromName = null, array $attachments = [])
     {
         $client = $this->getHttpClient();
 
@@ -294,18 +303,29 @@ class ApiClient
 
         $headers = $this->getProductAuthorizationHeaders();
 
-        $res = $client->post(
-            $url,
-            [
-                'headers' => $headers,
-                'form_params' => [
-                    'subject' => $subject,
-                    'body' => $body,
-                    'target' => $target,
-                    'fromName' => $fromName
-                ]
-            ]
-        );
+        $fields = [
+            'subject' => $subject,
+            'body' => $body,
+            'target' => $target,
+            'fromName' => $fromName
+        ];
+
+        if (count($attachments) > 0) {
+            // Accounts reads attachments from a JSON body only.
+            $fields['attachments'] = [];
+            foreach ($attachments as $attachment) {
+                $fields['attachments'][] = [
+                    'filename' => $attachment['filename'],
+                    'contentType' => $attachment['contentType'],
+                    'content' => base64_encode($attachment['content'])
+                ];
+            }
+            $options = [ 'headers' => $headers, 'json' => $fields ];
+        } else {
+            $options = [ 'headers' => $headers, 'form_params' => $fields ];
+        }
+
+        $res = $client->post($url, $options);
 
         $data = json_decode($res->getBody(), true);
         if (!$data) {
